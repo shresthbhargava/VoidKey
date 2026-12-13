@@ -129,6 +129,15 @@ mvn spring-boot:run
 
 API docs at `http://localhost:8080/docs` once running.
 
+**Tests:**
+```bash
+mvn test
+```
+Runs unit tests plus integration tests that boot the app against real
+Postgres and Elasticsearch containers via Testcontainers (Docker must be
+running; without it the integration tests are skipped, not failed).
+Use JDK 21: on newer JDKs Mockito can't instrument classes.
+
 ## Tech stack
 
 Java 21, Spring Boot 3.2, Spring Security (JWT), Spring Data JPA,
