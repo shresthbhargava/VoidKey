@@ -1,11 +1,14 @@
 package com.voidkey.backend.form;
 
+import com.voidkey.backend.agent.core.AgentService;
 import com.voidkey.backend.logic.LogicEvaluator;
 import com.voidkey.backend.search.AnswerDocument;
 import com.voidkey.backend.search.AnswerSearchRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -15,13 +18,16 @@ public class FormSubmissionService {
     private final QuestionRepository questionRepository;
     private final SubmittedResponseRepository responseRepository;
     private final AnswerSearchRepository answerSearchRepository;
+    private final AgentService agentService;
 
     public FormSubmissionService(QuestionRepository questionRepository,
                                  SubmittedResponseRepository responseRepository,
-                                 AnswerSearchRepository answerSearchRepository) {
+                                 AnswerSearchRepository answerSearchRepository,
+                                 AgentService agentService) {
         this.questionRepository = questionRepository;
         this.responseRepository = responseRepository;
         this.answerSearchRepository = answerSearchRepository;
+        this.agentService = agentService;
     }
 
     public Map<Long, Boolean> evaluateVisibility(Form form, Map<Long, String> submittedAnswers) {
@@ -42,11 +48,24 @@ public class FormSubmissionService {
         return visibilityMap;
     }
 
+    // Anonymous forms round submittedAt to day-precision. An exact timestamp
+    // ("the only report submitted at 2:47am") can single out a respondent in
+    // a low-volume form even with no other identifying data stored.
+    private Instant anonymizedTimestamp() {
+        return Instant.now().truncatedTo(ChronoUnit.DAYS);
+    }
+
     @Transactional
     public SubmittedResponse saveSubmission(Form form, Map<Long, String> effectiveAnswers) {
-        SubmittedResponse response = SubmittedResponse.builder()
-                .form(form)
-                .build();
+        SubmittedResponse.SubmittedResponseBuilder responseBuilder = SubmittedResponse.builder()
+                .form(form);
+
+        boolean isAnonymous = form.getAnonymityMode() == FormAnonymityMode.ANONYMOUS;
+        if (isAnonymous) {
+            responseBuilder.submittedAt(anonymizedTimestamp());
+        }
+
+        SubmittedResponse response = responseBuilder.build();
 
         for (Map.Entry<Long, String> entry : effectiveAnswers.entrySet()) {
             Question question = questionRepository.findById(entry.getKey())
@@ -75,6 +94,16 @@ public class FormSubmissionService {
                     answer.getValue()
             );
             answerSearchRepository.save(doc);
+        }
+
+        // On ANONYMOUS forms, the moment the reveal threshold is crossed, run the
+        // agent immediately so spam/duplicate flags are already sitting there by
+        // the time the owner unlocks responses — the data arrives pre-vetted.
+        if (isAnonymous) {
+            long currentCount = responseRepository.countByFormId(form.getId());
+            if (currentCount == form.getMinResponsesToReveal()) {
+                agentService.analyzeForm(form.getId());
+            }
         }
 
         return saved;
