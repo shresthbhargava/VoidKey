@@ -1,5 +1,7 @@
 # VoidKey — Form Builder Backend with a From-Scratch AI Agent
 
+[![CI](https://github.com/shresthbhargava/VoidKey/actions/workflows/ci.yml/badge.svg)](https://github.com/shresthbhargava/VoidKey/actions/workflows/ci.yml)
+
 A Google Forms–style backend built in Java/Spring Boot, with an autonomous
 response-analysis agent built entirely from first principles — no external
 LLM, no third-party AI API, anywhere in the codebase.
