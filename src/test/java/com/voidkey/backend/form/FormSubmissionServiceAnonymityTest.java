@@ -17,7 +17,6 @@ import static org.mockito.Mockito.*;
 
 class FormSubmissionServiceAnonymityTest {
 
-    private QuestionRepository questionRepository;
     private SubmittedResponseRepository responseRepository;
     private AnswerSearchRepository answerSearchRepository;
     private AgentService agentService;
@@ -25,13 +24,11 @@ class FormSubmissionServiceAnonymityTest {
 
     @BeforeEach
     void setUp() {
-        questionRepository = mock(QuestionRepository.class);
         responseRepository = mock(SubmittedResponseRepository.class);
         answerSearchRepository = mock(AnswerSearchRepository.class);
         agentService = mock(AgentService.class);
 
-        service = new FormSubmissionService(
-                questionRepository, responseRepository, answerSearchRepository, agentService);
+        service = new FormSubmissionService(responseRepository, answerSearchRepository, agentService);
 
         // save() just returns whatever entity it was given, with answers untouched —
         // enough for these tests, which only inspect the object passed TO save(),

@@ -49,15 +49,13 @@ public class FormSubmissionController {
             @Valid @RequestBody SubmitFormRequest request) {
 
         Form form = formService.getFormWithQuestionsPublic(formId);
-        Map<Long, Boolean> visibilityMap = formSubmissionService.evaluateVisibility(form, request.answers());
+        FormSubmissionService.ValidatedSubmission submission =
+                formSubmissionService.validate(form, request.answers());
 
-        Map<Long, String> effectiveAnswers = request.answers().entrySet().stream()
-                .filter(entry -> visibilityMap.getOrDefault(entry.getKey(), true))
-                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+        formSubmissionService.saveSubmission(form, submission.effectiveAnswers());
 
-        formSubmissionService.saveSubmission(form, effectiveAnswers);
-
-        FormSubmissionResponse response = new FormSubmissionResponse(formId, effectiveAnswers, visibilityMap);
+        FormSubmissionResponse response = new FormSubmissionResponse(
+                formId, submission.effectiveAnswers(), submission.visibility());
         return ResponseEntity.ok(response);
     }
 

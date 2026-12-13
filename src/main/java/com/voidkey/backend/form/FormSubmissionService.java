@@ -9,25 +9,87 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.HashMap;
-import java.util.Map;
+import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 public class FormSubmissionService {
 
-    private final QuestionRepository questionRepository;
+    public static final int MAX_ANSWER_LENGTH = 5000;
+
     private final SubmittedResponseRepository responseRepository;
     private final AnswerSearchRepository answerSearchRepository;
     private final AgentService agentService;
 
-    public FormSubmissionService(QuestionRepository questionRepository,
-                                 SubmittedResponseRepository responseRepository,
+    public FormSubmissionService(SubmittedResponseRepository responseRepository,
                                  AnswerSearchRepository answerSearchRepository,
                                  AgentService agentService) {
-        this.questionRepository = questionRepository;
         this.responseRepository = responseRepository;
         this.answerSearchRepository = answerSearchRepository;
         this.agentService = agentService;
+    }
+
+    public record ValidatedSubmission(Map<Long, String> effectiveAnswers, Map<Long, Boolean> visibility) {}
+
+    /**
+     * Checks a public submission against the form before anything is stored.
+     * The endpoint is unauthenticated, so nothing in the request is trusted:
+     *  - only PUBLISHED forms accept responses;
+     *  - every key must be a question of THIS form (ids are global sequences, so a
+     *    question id from another form would otherwise be accepted);
+     *  - answers are length-capped;
+     *  - every visible required question must be answered. A required question hidden
+     *    by conditional logic is not required, since the respondent never saw it.
+     * Blank answers count as unanswered.
+     */
+    public ValidatedSubmission validate(Form form, Map<Long, String> submitted) {
+        if (form.getStatus() != FormStatus.PUBLISHED) {
+            throw new FormNotAcceptingResponsesException(form.getId());
+        }
+
+        Map<Long, Question> questionsById = questionsById(form);
+        Map<String, String> errors = new LinkedHashMap<>();
+        Map<Long, String> answers = new HashMap<>();
+
+        if (submitted.size() > questionsById.size()) {
+            throw new InvalidSubmissionException(Map.of("answers",
+                    "Form has " + questionsById.size() + " questions but " + submitted.size() + " answers were sent"));
+        }
+
+        for (Map.Entry<Long, String> entry : submitted.entrySet()) {
+            Long questionId = entry.getKey();
+            String value = entry.getValue();
+            if (questionId == null || !questionsById.containsKey(questionId)) {
+                errors.put(String.valueOf(questionId), "Not a question on this form");
+            } else if (value != null && value.length() > MAX_ANSWER_LENGTH) {
+                errors.put(questionId.toString(), "Answer exceeds " + MAX_ANSWER_LENGTH + " characters");
+            } else if (value != null && !value.isBlank()) {
+                answers.put(questionId, value);
+            }
+        }
+        if (!errors.isEmpty()) {
+            throw new InvalidSubmissionException(errors);
+        }
+
+        Map<Long, Boolean> visibility = evaluateVisibility(form, answers);
+
+        for (Question question : form.getQuestions()) {
+            boolean visible = Boolean.TRUE.equals(visibility.get(question.getId()));
+            if (visible && question.isRequired() && !answers.containsKey(question.getId())) {
+                errors.put(question.getId().toString(), "This question is required");
+            }
+        }
+        if (!errors.isEmpty()) {
+            throw new InvalidSubmissionException(errors);
+        }
+
+        // Answers to questions hidden by logic are dropped ("ghost answers").
+        Map<Long, String> effective = answers.entrySet().stream()
+                .filter(e -> Boolean.TRUE.equals(visibility.get(e.getKey())))
+                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+
+        return new ValidatedSubmission(effective, visibility);
     }
 
     public Map<Long, Boolean> evaluateVisibility(Form form, Map<Long, String> submittedAnswers) {
@@ -67,9 +129,14 @@ public class FormSubmissionService {
 
         SubmittedResponse response = responseBuilder.build();
 
+        // Questions come from the form itself, never a global findById: an answer can
+        // only ever attach to a question of the form being submitted.
+        Map<Long, Question> questionsById = questionsById(form);
         for (Map.Entry<Long, String> entry : effectiveAnswers.entrySet()) {
-            Question question = questionRepository.findById(entry.getKey())
-                    .orElseThrow(() -> new QuestionNotFoundException(entry.getKey()));
+            Question question = questionsById.get(entry.getKey());
+            if (question == null) {
+                throw new QuestionNotFoundException(entry.getKey());
+            }
 
             Answer answer = Answer.builder()
                     .response(response)
@@ -107,5 +174,10 @@ public class FormSubmissionService {
         }
 
         return saved;
+    }
+
+    private static Map<Long, Question> questionsById(Form form) {
+        return form.getQuestions().stream()
+                .collect(Collectors.toMap(Question::getId, Function.identity(), (a, b) -> a));
     }
 }
