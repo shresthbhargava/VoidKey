@@ -44,6 +44,19 @@ class AgentOrchestratorTest {
     }
 
     @Test
+    @DisplayName("Merge targets are ordered canonically, independent of answer order")
+    void mergeTargetsAreCanonicallyOrdered() {
+        String x = "Need dark mode docs";
+        String y = "Need dark mode docs please";
+
+        List<AgentDecision> forward = orchestrator.analyze(List.of(x, y), mergeWeight(0.9));
+        List<AgentDecision> reversed = orchestrator.analyze(List.of(y, x), mergeWeight(0.9));
+
+        assertEquals(1, forward.size(), forward.toString());
+        assertEquals(forward.get(0).targets(), reversed.get(0).targets());
+    }
+
+    @Test
     @DisplayName("Weight update is multiplicative and clamped")
     void nextWeightIsClamped() {
         assertEquals(0.45, AgentOrchestrator.nextWeight(0.5, false), 1e-9);

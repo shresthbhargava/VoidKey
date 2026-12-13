@@ -67,7 +67,7 @@ public class AgentOrchestrator {
                                     AgentActionType.SUGGEST_MERGE,
                                     simScore,
                                     adjustedScore,
-                                    List.of(answers.get(i), answers.get(j))
+                                    orderedPair(answers.get(i), answers.get(j))
                             ));
                         }
                     }
@@ -106,5 +106,11 @@ public class AgentOrchestrator {
     private static double weightFor(Map<AgentActionType, Double> weights, AgentActionType type) {
         if (weights == null) return DEFAULT_WEIGHT;
         return weights.getOrDefault(type, DEFAULT_WEIGHT);
+    }
+
+    // The same pair must always produce the same targets list, whatever order the
+    // answers were loaded in, so a re-analysis can recognise a suggestion it already made.
+    private static List<String> orderedPair(String a, String b) {
+        return a.compareTo(b) <= 0 ? List.of(a, b) : List.of(b, a);
     }
 }

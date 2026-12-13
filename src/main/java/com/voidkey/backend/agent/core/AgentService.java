@@ -1,5 +1,7 @@
 package com.voidkey.backend.agent.core;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.voidkey.backend.agent.classifier.NaiveBayesClassifier;
 import com.voidkey.backend.agent.classifier.TrainingExample;
 import com.voidkey.backend.agent.nlp.CosineSimilarity;
@@ -19,16 +21,19 @@ public class AgentService {
     private final AgentDecisionRepository decisionRepository;
     private final AgentActionWeightRepository weightRepository;
     private final SubmittedResponseRepository responseRepository;
+    private final ObjectMapper objectMapper;
 
     // Stateless and read-only after construction, so one instance is shared by all requests.
     private final AgentOrchestrator orchestrator;
 
     public AgentService(AgentDecisionRepository decisionRepository,
                         AgentActionWeightRepository weightRepository,
-                        SubmittedResponseRepository responseRepository) {
+                        SubmittedResponseRepository responseRepository,
+                        ObjectMapper objectMapper) {
         this.decisionRepository = decisionRepository;
         this.weightRepository = weightRepository;
         this.responseRepository = responseRepository;
+        this.objectMapper = objectMapper;
         this.orchestrator = new AgentOrchestrator(new CosineSimilarity(), trainedSpamClassifier());
     }
 
@@ -49,12 +54,15 @@ public class AgentService {
         return classifier;
     }
 
+    /**
+     * Runs the agent over a form's responses and returns the form's PENDING suggestions.
+     * Idempotent: suggestions that already exist for this form (pending, accepted or
+     * rejected) are not created again, so re-running /analyze never piles up duplicates
+     * and a suggestion the owner rejected does not come back.
+     */
     @Transactional
     public List<AgentDecisionEntity> analyzeForm(Long formId) {
         List<SubmittedResponse> responses = responseRepository.findByFormIdWithAnswers(formId);
-        if (responses == null || responses.isEmpty()) {
-            return List.of();
-        }
 
         List<String> answers = responses.stream()
                 .filter(r -> r.getAnswers() != null)
@@ -64,27 +72,28 @@ public class AgentService {
                 .filter(a -> !a.isBlank())
                 .collect(Collectors.toList());
 
-        if (answers.isEmpty()) {
-            return List.of();
+        if (!answers.isEmpty()) {
+            Set<DecisionKey> alreadyKnown = decisionRepository.findByFormId(formId).stream()
+                    .map(d -> new DecisionKey(d.getActionType(), d.getTargets()))
+                    .collect(Collectors.toCollection(HashSet::new));
+
+            Instant now = Instant.now();
+            for (AgentDecision decision : orchestrator.analyze(answers, weightsFor(formId))) {
+                // add() returns false for a key seen before: already stored, or a repeat
+                // within this run (three identical answers produce three identical pairs).
+                if (alreadyKnown.add(new DecisionKey(decision.actionType(), decision.targets()))) {
+                    decisionRepository.insertPendingIfAbsent(
+                            formId,
+                            decision.actionType().name(),
+                            toJson(decision.targets()),
+                            decision.rawScore(),
+                            decision.adjustedScore(),
+                            now);
+                }
+            }
         }
 
-        List<AgentDecision> decisions = orchestrator.analyze(answers, weightsFor(formId));
-
-        List<AgentDecisionEntity> savedEntities = new ArrayList<>();
-        for (AgentDecision decision : decisions) {
-            AgentDecisionEntity entity = AgentDecisionEntity.builder()
-                    .formId(formId)
-                    .actionType(decision.actionType())
-                    .targets(decision.targets())
-                    .rawScore(decision.rawScore())
-                    .adjustedScore(decision.adjustedScore())
-                    .status(AgentDecisionStatus.PENDING)
-                    .build();
-
-            savedEntities.add(decisionRepository.save(entity));
-        }
-
-        return savedEntities;
+        return decisionRepository.findByFormIdAndStatusOrderByIdAsc(formId, AgentDecisionStatus.PENDING);
     }
 
     /**
@@ -121,4 +130,14 @@ public class AgentService {
         }
         return weights;
     }
+
+    private String toJson(List<String> targets) {
+        try {
+            return objectMapper.writeValueAsString(targets);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Could not serialise decision targets", e);
+        }
+    }
+
+    private record DecisionKey(AgentActionType actionType, List<String> targets) {}
 }
