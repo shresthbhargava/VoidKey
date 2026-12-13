@@ -3,15 +3,14 @@ package com.voidkey.backend.agent.core;
 import com.voidkey.backend.agent.classifier.NaiveBayesClassifier;
 import com.voidkey.backend.agent.classifier.TrainingExample;
 import com.voidkey.backend.agent.nlp.CosineSimilarity;
-import com.voidkey.backend.form.*;
-import jakarta.annotation.PostConstruct;
+import com.voidkey.backend.form.Answer;
+import com.voidkey.backend.form.SubmittedResponse;
+import com.voidkey.backend.form.SubmittedResponseRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Objects;
+import java.util.*;
 import java.util.stream.Collectors;
 
 @Service
@@ -21,7 +20,8 @@ public class AgentService {
     private final AgentActionWeightRepository weightRepository;
     private final SubmittedResponseRepository responseRepository;
 
-    private AgentOrchestrator orchestrator;
+    // Stateless and read-only after construction, so one instance is shared by all requests.
+    private final AgentOrchestrator orchestrator;
 
     public AgentService(AgentDecisionRepository decisionRepository,
                         AgentActionWeightRepository weightRepository,
@@ -29,14 +29,14 @@ public class AgentService {
         this.decisionRepository = decisionRepository;
         this.weightRepository = weightRepository;
         this.responseRepository = responseRepository;
+        this.orchestrator = new AgentOrchestrator(new CosineSimilarity(), trainedSpamClassifier());
     }
 
-    @PostConstruct
-    public void init() {
-        CosineSimilarity similarity = new CosineSimilarity();
+    // The labelled examples train only the spam classifier. They are no longer used as the
+    // TF-IDF corpus: similarity is now fitted on each form's own answers per analysis.
+    private static NaiveBayesClassifier trainedSpamClassifier() {
         NaiveBayesClassifier classifier = new NaiveBayesClassifier();
-
-        List<TrainingExample> trainingData = List.of(
+        classifier.train(List.of(
                 new TrainingExample("Buy cheap Rolex watches now!", "spam"),
                 new TrainingExample("Earn $5000 a day working from home", "spam"),
                 new TrainingExample("Free crypto giveaway click link below", "spam"),
@@ -45,19 +45,8 @@ public class AgentService {
                 new TrainingExample("Form submission failed on mobile safari", "genuine"),
                 new TrainingExample("Add webhook support for response triggers", "genuine"),
                 new TrainingExample("The app is crashing whenever I upload a file", "genuine")
-        );
-
-        // The labelled examples train only the spam classifier. They are no longer the
-        // TF-IDF corpus: similarity is fitted on each form's own answers per analysis.
-        classifier.train(trainingData);
-
-        this.orchestrator = new AgentOrchestrator(similarity, classifier);
-
-        for (AgentActionType type : AgentActionType.values()) {
-            weightRepository.findById(type).ifPresent(weightEntity ->
-                    orchestrator.setConfidenceWeight(type, weightEntity.getWeight())
-            );
-        }
+        ));
+        return classifier;
     }
 
     @Transactional
@@ -79,7 +68,7 @@ public class AgentService {
             return List.of();
         }
 
-        List<AgentDecision> decisions = orchestrator.analyze(answers);
+        List<AgentDecision> decisions = orchestrator.analyze(answers, weightsFor(formId));
 
         List<AgentDecisionEntity> savedEntities = new ArrayList<>();
         for (AgentDecision decision : decisions) {
@@ -98,24 +87,38 @@ public class AgentService {
         return savedEntities;
     }
 
+    /**
+     * Records the owner's verdict on one of THIS form's pending decisions and adapts this
+     * form's weight for that action type.
+     *
+     * @throws DecisionNotFoundException        decision doesn't exist or belongs to another form
+     * @throws DecisionAlreadyResolvedException feedback was already given
+     */
     @Transactional
-    public void recordFeedback(Long decisionId, boolean accepted) {
-        AgentDecisionEntity entity = decisionRepository.findById(decisionId)
-                .orElseThrow(() -> new IllegalArgumentException("AgentDecisionEntity not found with ID: " + decisionId));
+    public void recordFeedback(Long formId, Long decisionId, boolean accepted) {
+        AgentDecisionEntity decision = decisionRepository.findByIdAndFormId(decisionId, formId)
+                .orElseThrow(() -> new DecisionNotFoundException(decisionId));
 
-        AgentActionType actionType = entity.getActionType();
+        AgentDecisionStatus newStatus = accepted ? AgentDecisionStatus.ACCEPTED : AgentDecisionStatus.REJECTED;
+        int resolved = decisionRepository.resolveIfPending(decisionId, formId, newStatus, Instant.now());
+        if (resolved == 0) {
+            throw new DecisionAlreadyResolvedException(decisionId);
+        }
 
-        orchestrator.recordFeedback(actionType, accepted);
+        weightRepository.applyFeedback(
+                formId,
+                decision.getActionType().name(),
+                accepted ? AgentOrchestrator.ACCEPT_MULTIPLIER : AgentOrchestrator.REJECT_MULTIPLIER,
+                AgentOrchestrator.DEFAULT_WEIGHT,
+                AgentOrchestrator.MIN_WEIGHT,
+                AgentOrchestrator.MAX_WEIGHT);
+    }
 
-        entity.setStatus(accepted ? AgentDecisionStatus.ACCEPTED : AgentDecisionStatus.REJECTED);
-        entity.setResolvedAt(Instant.now());
-        decisionRepository.save(entity);
-
-        double updatedWeight = orchestrator.getConfidenceWeight(actionType);
-        AgentActionWeightEntity weightEntity = weightRepository.findById(actionType)
-                .orElseGet(() -> AgentActionWeightEntity.builder().actionType(actionType).build());
-        weightEntity.setWeight(updatedWeight);
-
-        weightRepository.save(weightEntity);
+    private Map<AgentActionType, Double> weightsFor(Long formId) {
+        Map<AgentActionType, Double> weights = new EnumMap<>(AgentActionType.class);
+        for (AgentActionWeightEntity w : weightRepository.findByFormId(formId)) {
+            weights.put(w.getActionType(), w.getWeight());
+        }
+        return weights;
     }
 }

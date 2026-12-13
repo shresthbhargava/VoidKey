@@ -6,7 +6,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -19,6 +21,12 @@ class AgentOrchestratorTest {
         orchestrator = new AgentOrchestrator(new CosineSimilarity(), new NaiveBayesClassifier());
     }
 
+    private static Map<AgentActionType, Double> mergeWeight(double w) {
+        Map<AgentActionType, Double> weights = new EnumMap<>(AgentActionType.class);
+        weights.put(AgentActionType.SUGGEST_MERGE, w);
+        return weights;
+    }
+
     @Test
     @DisplayName("Duplicate answers made of words outside any training corpus are still suggested for merge")
     void flagsDuplicatesWithNoTrainingVocabulary() {
@@ -28,7 +36,7 @@ class AgentOrchestratorTest {
                 "The canteen food quality is very poor"
         );
 
-        List<AgentDecision> decisions = orchestrator.analyze(answers);
+        List<AgentDecision> decisions = orchestrator.analyze(answers, Map.of());
 
         assertEquals(1, decisions.size(), decisions.toString());
         assertEquals(AgentActionType.SUGGEST_MERGE, decisions.get(0).actionType());
@@ -36,24 +44,33 @@ class AgentOrchestratorTest {
     }
 
     @Test
+    @DisplayName("Weight update is multiplicative and clamped")
+    void nextWeightIsClamped() {
+        assertEquals(0.45, AgentOrchestrator.nextWeight(0.5, false), 1e-9);
+        assertEquals(0.55, AgentOrchestrator.nextWeight(0.5, true), 1e-9);
+        assertEquals(AgentOrchestrator.MAX_WEIGHT, AgentOrchestrator.nextWeight(0.9, true), 1e-9);
+        assertEquals(AgentOrchestrator.MIN_WEIGHT, AgentOrchestrator.nextWeight(0.05, false), 1e-9);
+    }
+
+    @Test
     @DisplayName("Proves adaptive learning loop: suggestion is surfaced, rejected, and suppressed after threshold drop")
-    void testAdaptiveLearningLoopSuppressesRejectedSuggestions() {
-        List<String> submissionAnswers = List.of("Need dark mode docs", "Need dark mode docs");
+    void adaptiveLearningLoopSuppressesRejectedSuggestions() {
+        List<String> answers = List.of("Need dark mode docs", "Need dark mode docs");
 
-        assertEquals(0.5, orchestrator.getConfidenceWeight(AgentActionType.SUGGEST_MERGE), 0.0001);
+        double weight = AgentOrchestrator.DEFAULT_WEIGHT;
+        List<AgentDecision> initial = orchestrator.analyze(answers, mergeWeight(weight));
+        assertFalse(initial.isEmpty(), "Should surface merge suggestion initially");
+        assertEquals(AgentActionType.SUGGEST_MERGE, initial.get(0).actionType());
 
-        List<AgentDecision> initialDecisions = orchestrator.analyze(submissionAnswers);
-        assertFalse(initialDecisions.isEmpty(), "Should surface merge suggestion initially");
-        assertEquals(AgentActionType.SUGGEST_MERGE, initialDecisions.get(0).actionType());
+        weight = AgentOrchestrator.nextWeight(weight, false);
+        weight = AgentOrchestrator.nextWeight(weight, false);
+        assertEquals(0.405, weight, 1e-9);
+        assertFalse(orchestrator.analyze(answers, mergeWeight(weight)).isEmpty(),
+                "Should still surface when 1.0 * 0.405 > 0.4");
 
-        orchestrator.recordFeedback(AgentActionType.SUGGEST_MERGE, false);
-        orchestrator.recordFeedback(AgentActionType.SUGGEST_MERGE, false);
-        assertEquals(0.405, orchestrator.getConfidenceWeight(AgentActionType.SUGGEST_MERGE), 0.0001);
-        assertFalse(orchestrator.analyze(submissionAnswers).isEmpty(), "Should still surface when 1.0 * 0.405 > 0.4");
-
-        orchestrator.recordFeedback(AgentActionType.SUGGEST_MERGE, false);
-        assertEquals(0.3645, orchestrator.getConfidenceWeight(AgentActionType.SUGGEST_MERGE), 0.0001);
-        assertTrue(orchestrator.analyze(submissionAnswers).isEmpty(),
+        weight = AgentOrchestrator.nextWeight(weight, false);
+        assertEquals(0.3645, weight, 1e-9);
+        assertTrue(orchestrator.analyze(answers, mergeWeight(weight)).isEmpty(),
                 "Suppressed once 1.0 * 0.3645 falls below the 0.4 surface threshold");
     }
 }
