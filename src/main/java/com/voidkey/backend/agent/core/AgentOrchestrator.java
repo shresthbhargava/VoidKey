@@ -7,9 +7,13 @@ import com.voidkey.backend.agent.nlp.TfIdfVectorizer;
 
 import java.util.*;
 
+/**
+ * TF-IDF is fitted per call on the answers being compared, so IDF reflects that form's
+ * own vocabulary, and a fresh vectorizer per call means concurrent analyses can't
+ * overwrite each other's fitted state.
+ */
 public class AgentOrchestrator {
 
-    private final TfIdfVectorizer vectorizer;
     private final CosineSimilarity similarity;
     private final NaiveBayesClassifier classifier;
 
@@ -18,9 +22,7 @@ public class AgentOrchestrator {
     private static final double SURFACE_THRESHOLD = 0.4;
     private static final double SIMILARITY_THRESHOLD = 0.8;
 
-    public AgentOrchestrator(TfIdfVectorizer vectorizer, CosineSimilarity similarity,
-                             NaiveBayesClassifier classifier) {
-        this.vectorizer = vectorizer;
+    public AgentOrchestrator(CosineSimilarity similarity, NaiveBayesClassifier classifier) {
         this.similarity = similarity;
         this.classifier = classifier;
 
@@ -38,6 +40,9 @@ public class AgentOrchestrator {
 
         int n = answers.size();
         if (n >= 2) {
+            TfIdfVectorizer vectorizer = new TfIdfVectorizer();
+            vectorizer.fit(answers);
+
             List<TextVector> vectors = new ArrayList<>(n);
             for (String ans : answers) {
                 vectors.add(vectorizer.transform(ans));

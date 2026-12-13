@@ -3,7 +3,6 @@ package com.voidkey.backend.agent.core;
 import com.voidkey.backend.agent.classifier.NaiveBayesClassifier;
 import com.voidkey.backend.agent.classifier.TrainingExample;
 import com.voidkey.backend.agent.nlp.CosineSimilarity;
-import com.voidkey.backend.agent.nlp.TfIdfVectorizer;
 import com.voidkey.backend.form.*;
 import jakarta.annotation.PostConstruct;
 import org.springframework.stereotype.Service;
@@ -34,7 +33,6 @@ public class AgentService {
 
     @PostConstruct
     public void init() {
-        TfIdfVectorizer vectorizer = new TfIdfVectorizer();
         CosineSimilarity similarity = new CosineSimilarity();
         NaiveBayesClassifier classifier = new NaiveBayesClassifier();
 
@@ -49,14 +47,11 @@ public class AgentService {
                 new TrainingExample("The app is crashing whenever I upload a file", "genuine")
         );
 
+        // The labelled examples train only the spam classifier. They are no longer the
+        // TF-IDF corpus: similarity is fitted on each form's own answers per analysis.
         classifier.train(trainingData);
 
-        List<String> startupCorpus = trainingData.stream()
-                .map(TrainingExample::text)
-                .collect(Collectors.toList());
-        vectorizer.fit(startupCorpus);
-
-        this.orchestrator = new AgentOrchestrator(vectorizer, similarity, classifier);
+        this.orchestrator = new AgentOrchestrator(similarity, classifier);
 
         for (AgentActionType type : AgentActionType.values()) {
             weightRepository.findById(type).ifPresent(weightEntity ->
