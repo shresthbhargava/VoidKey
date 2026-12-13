@@ -81,11 +81,11 @@ com.voidkey.backend/
   questions embedded — a deliberate two-tier API design, not an
   oversight.
 - **Elasticsearch as a secondary, search-only store.** Postgres remains
-  the source of truth for every submitted answer; each answer is also
-  written to Elasticsearch immediately after its Postgres save, purely
-  to power full-text search. If indexing ever failed, the submission
-  itself would still be safely persisted — search is additive, not
-  load-bearing.
+  the source of truth for every submitted answer. Answers are copied to
+  Elasticsearch by a `@TransactionalEventListener(AFTER_COMMIT)`, only
+  once the Postgres transaction has committed: an indexing failure can't
+  roll back a submission, and a rolled-back submission is never indexed.
+  Both behaviours are covered by integration tests.
 
 ## Known limitations (stated honestly, not hidden)
 
@@ -106,11 +106,11 @@ com.voidkey.backend/
 - **No stemming/lemmatization** in the tokenizer, so morphological
   variants ("clear" vs. "clearer") are treated as unrelated words — this
   measurably lowers similarity scores between paraphrased duplicates.
-- **Postgres and Elasticsearch can drift out of sync.** There's no
-  reconciliation job if the Elasticsearch write fails after the Postgres
-  write succeeds — an edge case flagged here rather than solved, since a
-  proper fix (outbox pattern, retry queue) is a bigger scope than this
-  project currently needs.
+- **Postgres and Elasticsearch can drift out of sync.** If indexing fails
+  after commit (or the process dies between commit and indexing), the
+  failure is logged and that answer is missing from search; there's no
+  retry or reconciliation. The durable fix is a transactional outbox
+  table written in the same transaction, drained by a retrying worker.
 
 ## Running it locally
 

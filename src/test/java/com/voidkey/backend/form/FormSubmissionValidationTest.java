@@ -2,10 +2,10 @@ package com.voidkey.backend.form;
 
 import com.voidkey.backend.agent.core.AgentService;
 import com.voidkey.backend.logic.LogicEvaluator;
-import com.voidkey.backend.search.AnswerSearchRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
 
 import java.util.HashMap;
 import java.util.List;
@@ -26,7 +26,7 @@ class FormSubmissionValidationTest {
     void setUp() {
         service = new FormSubmissionService(
                 mock(SubmittedResponseRepository.class),
-                mock(AnswerSearchRepository.class),
+                mock(ApplicationEventPublisher.class),
                 mock(AgentService.class));
 
         form = Form.builder().id(1L).status(FormStatus.PUBLISHED).build();

@@ -3,7 +3,8 @@ package com.voidkey.backend.form;
 import com.voidkey.backend.agent.core.AgentService;
 import com.voidkey.backend.logic.LogicEvaluator;
 import com.voidkey.backend.search.AnswerDocument;
-import com.voidkey.backend.search.AnswerSearchRepository;
+import com.voidkey.backend.search.AnswersSavedEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,14 +20,14 @@ public class FormSubmissionService {
     public static final int MAX_ANSWER_LENGTH = 5000;
 
     private final SubmittedResponseRepository responseRepository;
-    private final AnswerSearchRepository answerSearchRepository;
+    private final ApplicationEventPublisher eventPublisher;
     private final AgentService agentService;
 
     public FormSubmissionService(SubmittedResponseRepository responseRepository,
-                                 AnswerSearchRepository answerSearchRepository,
+                                 ApplicationEventPublisher eventPublisher,
                                  AgentService agentService) {
         this.responseRepository = responseRepository;
-        this.answerSearchRepository = answerSearchRepository;
+        this.eventPublisher = eventPublisher;
         this.agentService = agentService;
     }
 
@@ -149,19 +150,18 @@ public class FormSubmissionService {
 
         SubmittedResponse saved = responseRepository.save(response);
 
-        // Index into Elasticsearch AFTER the Postgres save, so each Answer has a
-        // real generated id. Indexing failure here shouldn't roll back the DB save —
-        // search is a secondary concern, not the source of truth.
-        for (Answer answer : saved.getAnswers()) {
-            AnswerDocument doc = new AnswerDocument(
-                    answer.getId().toString(),
-                    form.getId(),
-                    answer.getQuestion().getId(),
-                    answer.getQuestion().getLabel(),
-                    answer.getValue()
-            );
-            answerSearchRepository.save(doc);
-        }
+        // Not written to Elasticsearch here. The event is delivered by AnswerIndexer only
+        // after this transaction commits, so an indexing failure can't roll back the
+        // Postgres save and a rolled-back save is never indexed.
+        List<AnswerDocument> documents = saved.getAnswers().stream()
+                .map(answer -> new AnswerDocument(
+                        String.valueOf(answer.getId()),
+                        form.getId(),
+                        answer.getQuestion().getId(),
+                        answer.getQuestion().getLabel(),
+                        answer.getValue()))
+                .toList();
+        eventPublisher.publishEvent(new AnswersSavedEvent(form.getId(), documents));
 
         // On ANONYMOUS forms, the moment the reveal threshold is crossed, run the
         // agent immediately so spam/duplicate flags are already sitting there by

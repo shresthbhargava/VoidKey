@@ -1,7 +1,7 @@
 package com.voidkey.backend.form;
 
 import com.voidkey.backend.agent.core.AgentService;
-import com.voidkey.backend.search.AnswerSearchRepository;
+import org.springframework.context.ApplicationEventPublisher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -18,17 +18,17 @@ import static org.mockito.Mockito.*;
 class FormSubmissionServiceAnonymityTest {
 
     private SubmittedResponseRepository responseRepository;
-    private AnswerSearchRepository answerSearchRepository;
+    private ApplicationEventPublisher eventPublisher;
     private AgentService agentService;
     private FormSubmissionService service;
 
     @BeforeEach
     void setUp() {
         responseRepository = mock(SubmittedResponseRepository.class);
-        answerSearchRepository = mock(AnswerSearchRepository.class);
+        eventPublisher = mock(ApplicationEventPublisher.class);
         agentService = mock(AgentService.class);
 
-        service = new FormSubmissionService(responseRepository, answerSearchRepository, agentService);
+        service = new FormSubmissionService(responseRepository, eventPublisher, agentService);
 
         // save() just returns whatever entity it was given, with answers untouched —
         // enough for these tests, which only inspect the object passed TO save(),
