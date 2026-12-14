@@ -10,4 +10,7 @@ public interface SubmittedResponseRepository extends JpaRepository<SubmittedResp
 
     @Query("SELECT r FROM SubmittedResponse r LEFT JOIN FETCH r.answers WHERE r.form.id = :formId ORDER BY r.submittedAt DESC")
     List<SubmittedResponse> findByFormIdWithAnswers(@Param("formId") Long formId);
+
+    @Query("SELECT COUNT(r) FROM SubmittedResponse r WHERE r.form.id = :formId")
+    long countByFormId(@Param("formId") Long formId);
 }

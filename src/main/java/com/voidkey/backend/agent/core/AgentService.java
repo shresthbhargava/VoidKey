@@ -1,18 +1,18 @@
 package com.voidkey.backend.agent.core;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.voidkey.backend.agent.classifier.NaiveBayesClassifier;
 import com.voidkey.backend.agent.classifier.TrainingExample;
 import com.voidkey.backend.agent.nlp.CosineSimilarity;
-import com.voidkey.backend.agent.nlp.TfIdfVectorizer;
-import com.voidkey.backend.form.*;
-import jakarta.annotation.PostConstruct;
+import com.voidkey.backend.form.Answer;
+import com.voidkey.backend.form.SubmittedResponse;
+import com.voidkey.backend.form.SubmittedResponseRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Objects;
+import java.util.*;
 import java.util.stream.Collectors;
 
 @Service
@@ -21,24 +21,27 @@ public class AgentService {
     private final AgentDecisionRepository decisionRepository;
     private final AgentActionWeightRepository weightRepository;
     private final SubmittedResponseRepository responseRepository;
+    private final ObjectMapper objectMapper;
 
-    private AgentOrchestrator orchestrator;
+    // Stateless and read-only after construction, so one instance is shared by all requests.
+    private final AgentOrchestrator orchestrator;
 
     public AgentService(AgentDecisionRepository decisionRepository,
                         AgentActionWeightRepository weightRepository,
-                        SubmittedResponseRepository responseRepository) {
+                        SubmittedResponseRepository responseRepository,
+                        ObjectMapper objectMapper) {
         this.decisionRepository = decisionRepository;
         this.weightRepository = weightRepository;
         this.responseRepository = responseRepository;
+        this.objectMapper = objectMapper;
+        this.orchestrator = new AgentOrchestrator(new CosineSimilarity(), trainedSpamClassifier());
     }
 
-    @PostConstruct
-    public void init() {
-        TfIdfVectorizer vectorizer = new TfIdfVectorizer();
-        CosineSimilarity similarity = new CosineSimilarity();
+    // The labelled examples train only the spam classifier. They are no longer used as the
+    // TF-IDF corpus: similarity is now fitted on each form's own answers per analysis.
+    private static NaiveBayesClassifier trainedSpamClassifier() {
         NaiveBayesClassifier classifier = new NaiveBayesClassifier();
-
-        List<TrainingExample> trainingData = List.of(
+        classifier.train(List.of(
                 new TrainingExample("Buy cheap Rolex watches now!", "spam"),
                 new TrainingExample("Earn $5000 a day working from home", "spam"),
                 new TrainingExample("Free crypto giveaway click link below", "spam"),
@@ -47,30 +50,19 @@ public class AgentService {
                 new TrainingExample("Form submission failed on mobile safari", "genuine"),
                 new TrainingExample("Add webhook support for response triggers", "genuine"),
                 new TrainingExample("The app is crashing whenever I upload a file", "genuine")
-        );
-
-        classifier.train(trainingData);
-
-        List<String> startupCorpus = trainingData.stream()
-                .map(TrainingExample::text)
-                .collect(Collectors.toList());
-        vectorizer.fit(startupCorpus);
-
-        this.orchestrator = new AgentOrchestrator(vectorizer, similarity, classifier);
-
-        for (AgentActionType type : AgentActionType.values()) {
-            weightRepository.findById(type).ifPresent(weightEntity ->
-                    orchestrator.setConfidenceWeight(type, weightEntity.getWeight())
-            );
-        }
+        ));
+        return classifier;
     }
 
+    /**
+     * Runs the agent over a form's responses and returns the form's PENDING suggestions.
+     * Idempotent: suggestions that already exist for this form (pending, accepted or
+     * rejected) are not created again, so re-running /analyze never piles up duplicates
+     * and a suggestion the owner rejected does not come back.
+     */
     @Transactional
     public List<AgentDecisionEntity> analyzeForm(Long formId) {
         List<SubmittedResponse> responses = responseRepository.findByFormIdWithAnswers(formId);
-        if (responses == null || responses.isEmpty()) {
-            return List.of();
-        }
 
         List<String> answers = responses.stream()
                 .filter(r -> r.getAnswers() != null)
@@ -80,47 +72,72 @@ public class AgentService {
                 .filter(a -> !a.isBlank())
                 .collect(Collectors.toList());
 
-        if (answers.isEmpty()) {
-            return List.of();
+        if (!answers.isEmpty()) {
+            Set<DecisionKey> alreadyKnown = decisionRepository.findByFormId(formId).stream()
+                    .map(d -> new DecisionKey(d.getActionType(), d.getTargets()))
+                    .collect(Collectors.toCollection(HashSet::new));
+
+            Instant now = Instant.now();
+            for (AgentDecision decision : orchestrator.analyze(answers, weightsFor(formId))) {
+                // add() returns false for a key seen before: already stored, or a repeat
+                // within this run (three identical answers produce three identical pairs).
+                if (alreadyKnown.add(new DecisionKey(decision.actionType(), decision.targets()))) {
+                    decisionRepository.insertPendingIfAbsent(
+                            formId,
+                            decision.actionType().name(),
+                            toJson(decision.targets()),
+                            decision.rawScore(),
+                            decision.adjustedScore(),
+                            now);
+                }
+            }
         }
 
-        List<AgentDecision> decisions = orchestrator.analyze(answers);
-
-        List<AgentDecisionEntity> savedEntities = new ArrayList<>();
-        for (AgentDecision decision : decisions) {
-            AgentDecisionEntity entity = AgentDecisionEntity.builder()
-                    .formId(formId)
-                    .actionType(decision.actionType())
-                    .targets(decision.targets())
-                    .rawScore(decision.rawScore())
-                    .adjustedScore(decision.adjustedScore())
-                    .status(AgentDecisionStatus.PENDING)
-                    .build();
-
-            savedEntities.add(decisionRepository.save(entity));
-        }
-
-        return savedEntities;
+        return decisionRepository.findByFormIdAndStatusOrderByIdAsc(formId, AgentDecisionStatus.PENDING);
     }
 
+    /**
+     * Records the owner's verdict on one of THIS form's pending decisions and adapts this
+     * form's weight for that action type.
+     *
+     * @throws DecisionNotFoundException        decision doesn't exist or belongs to another form
+     * @throws DecisionAlreadyResolvedException feedback was already given
+     */
     @Transactional
-    public void recordFeedback(Long decisionId, boolean accepted) {
-        AgentDecisionEntity entity = decisionRepository.findById(decisionId)
-                .orElseThrow(() -> new IllegalArgumentException("AgentDecisionEntity not found with ID: " + decisionId));
+    public void recordFeedback(Long formId, Long decisionId, boolean accepted) {
+        AgentDecisionEntity decision = decisionRepository.findByIdAndFormId(decisionId, formId)
+                .orElseThrow(() -> new DecisionNotFoundException(decisionId));
 
-        AgentActionType actionType = entity.getActionType();
+        AgentDecisionStatus newStatus = accepted ? AgentDecisionStatus.ACCEPTED : AgentDecisionStatus.REJECTED;
+        int resolved = decisionRepository.resolveIfPending(decisionId, formId, newStatus, Instant.now());
+        if (resolved == 0) {
+            throw new DecisionAlreadyResolvedException(decisionId);
+        }
 
-        orchestrator.recordFeedback(actionType, accepted);
-
-        entity.setStatus(accepted ? AgentDecisionStatus.ACCEPTED : AgentDecisionStatus.REJECTED);
-        entity.setResolvedAt(Instant.now());
-        decisionRepository.save(entity);
-
-        double updatedWeight = orchestrator.getConfidenceWeight(actionType);
-        AgentActionWeightEntity weightEntity = weightRepository.findById(actionType)
-                .orElseGet(() -> AgentActionWeightEntity.builder().actionType(actionType).build());
-        weightEntity.setWeight(updatedWeight);
-
-        weightRepository.save(weightEntity);
+        weightRepository.applyFeedback(
+                formId,
+                decision.getActionType().name(),
+                accepted ? AgentOrchestrator.ACCEPT_MULTIPLIER : AgentOrchestrator.REJECT_MULTIPLIER,
+                AgentOrchestrator.DEFAULT_WEIGHT,
+                AgentOrchestrator.MIN_WEIGHT,
+                AgentOrchestrator.MAX_WEIGHT);
     }
+
+    private Map<AgentActionType, Double> weightsFor(Long formId) {
+        Map<AgentActionType, Double> weights = new EnumMap<>(AgentActionType.class);
+        for (AgentActionWeightEntity w : weightRepository.findByFormId(formId)) {
+            weights.put(w.getActionType(), w.getWeight());
+        }
+        return weights;
+    }
+
+    private String toJson(List<String> targets) {
+        try {
+            return objectMapper.writeValueAsString(targets);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Could not serialise decision targets", e);
+        }
+    }
+
+    private record DecisionKey(AgentActionType actionType, List<String> targets) {}
 }

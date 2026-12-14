@@ -41,8 +41,14 @@ public class User implements UserDetails {
     @Column(nullable = false, unique = true)
     private String email;
 
-    @Column(name = "password_hash", nullable = false)
+    // Nullable now — a GOOGLE-provider user never has a local password at all.
+    @Column(name = "password_hash")
     private String passwordHash;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "auth_provider", nullable = false)
+    @Builder.Default
+    private AuthProvider authProvider = AuthProvider.LOCAL;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
@@ -54,6 +60,7 @@ public class User implements UserDetails {
     @PrePersist
     void onCreate() {
         if (createdAt == null) createdAt = Instant.now();
+        if (authProvider == null) authProvider = AuthProvider.LOCAL;
     }
 
     // ---- UserDetails contract ----
@@ -68,7 +75,10 @@ public class User implements UserDetails {
 
     @Override
     public String getPassword() {
-        return passwordHash;
+        // Returning null here (rather than "") can NPE deep inside Spring Security's
+        // password comparison internals for GOOGLE accounts, which never authenticate
+        // via this path anyway but still get loaded as a UserDetails elsewhere.
+        return passwordHash != null ? passwordHash : "";
     }
 
     @Override

@@ -2,80 +2,88 @@ package com.voidkey.backend.agent.core;
 
 import com.voidkey.backend.agent.classifier.NaiveBayesClassifier;
 import com.voidkey.backend.agent.nlp.CosineSimilarity;
-import com.voidkey.backend.agent.nlp.TextVector;
-import com.voidkey.backend.agent.nlp.TfIdfVectorizer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class AgentOrchestratorTest {
 
     private AgentOrchestrator orchestrator;
-    private TfIdfVectorizer vectorizer;
 
     @BeforeEach
     void setUp() {
-        vectorizer = new TfIdfVectorizer();
+        orchestrator = new AgentOrchestrator(new CosineSimilarity(), new NaiveBayesClassifier());
+    }
 
-        List<String> corpus = List.of(
-                "Need more clear dark mode docs",
-                "Need clearer dark mode docs",
-                "Form submission failed on mobile safari",
-                "Add webhook support for response triggers"
-        );
-        vectorizer.fit(corpus);
-
-        CosineSimilarity similarity = new CosineSimilarity();
-        NaiveBayesClassifier classifier = new NaiveBayesClassifier();
-
-        orchestrator = new AgentOrchestrator(vectorizer, similarity, classifier);
+    private static Map<AgentActionType, Double> mergeWeight(double w) {
+        Map<AgentActionType, Double> weights = new EnumMap<>(AgentActionType.class);
+        weights.put(AgentActionType.SUGGEST_MERGE, w);
+        return weights;
     }
 
     @Test
-    @DisplayName("Diagnostic: prints raw similarity score between the two near-duplicate test strings")
-    void printsRawSimilarityForDebugging() {
-        TextVector v1 = vectorizer.transform("Need dark mode docs");
-        TextVector v2 = vectorizer.transform("Need dark mode docs please");
-        double rawSim = new CosineSimilarity().compute(v1, v2);
-        System.out.println("raw similarity: " + rawSim);
+    @DisplayName("Duplicate answers made of words outside any training corpus are still suggested for merge")
+    void flagsDuplicatesWithNoTrainingVocabulary() {
+        List<String> answers = List.of(
+                "The canteen food quality is very poor",
+                "Parking lot is flooded again",
+                "The canteen food quality is very poor"
+        );
+
+        List<AgentDecision> decisions = orchestrator.analyze(answers, Map.of());
+
+        assertEquals(1, decisions.size(), decisions.toString());
+        assertEquals(AgentActionType.SUGGEST_MERGE, decisions.get(0).actionType());
+        assertEquals(1.0, decisions.get(0).rawScore(), 1e-9);
+    }
+
+    @Test
+    @DisplayName("Merge targets are ordered canonically, independent of answer order")
+    void mergeTargetsAreCanonicallyOrdered() {
+        String x = "Need dark mode docs";
+        String y = "Need dark mode docs please";
+
+        List<AgentDecision> forward = orchestrator.analyze(List.of(x, y), mergeWeight(0.9));
+        List<AgentDecision> reversed = orchestrator.analyze(List.of(y, x), mergeWeight(0.9));
+
+        assertEquals(1, forward.size(), forward.toString());
+        assertEquals(forward.get(0).targets(), reversed.get(0).targets());
+    }
+
+    @Test
+    @DisplayName("Weight update is multiplicative and clamped")
+    void nextWeightIsClamped() {
+        assertEquals(0.45, AgentOrchestrator.nextWeight(0.5, false), 1e-9);
+        assertEquals(0.55, AgentOrchestrator.nextWeight(0.5, true), 1e-9);
+        assertEquals(AgentOrchestrator.MAX_WEIGHT, AgentOrchestrator.nextWeight(0.9, true), 1e-9);
+        assertEquals(AgentOrchestrator.MIN_WEIGHT, AgentOrchestrator.nextWeight(0.05, false), 1e-9);
     }
 
     @Test
     @DisplayName("Proves adaptive learning loop: suggestion is surfaced, rejected, and suppressed after threshold drop")
-    void testAdaptiveLearningLoopSuppressesRejectedSuggestions() {
-        List<String> submissionAnswers = List.of(
-                "Need dark mode docs",
-                "Need dark mode docs please"
-        );
+    void adaptiveLearningLoopSuppressesRejectedSuggestions() {
+        List<String> answers = List.of("Need dark mode docs", "Need dark mode docs");
 
-        assertEquals(0.5, orchestrator.getConfidenceWeight(AgentActionType.SUGGEST_MERGE), 0.0001);
+        double weight = AgentOrchestrator.DEFAULT_WEIGHT;
+        List<AgentDecision> initial = orchestrator.analyze(answers, mergeWeight(weight));
+        assertFalse(initial.isEmpty(), "Should surface merge suggestion initially");
+        assertEquals(AgentActionType.SUGGEST_MERGE, initial.get(0).actionType());
 
-        List<AgentDecision> initialDecisions = orchestrator.analyze(submissionAnswers);
-        System.out.println("initialDecisions: " + initialDecisions);
-        assertFalse(initialDecisions.isEmpty(), "Should surface merge suggestion initially");
-        assertEquals(AgentActionType.SUGGEST_MERGE, initialDecisions.get(0).actionType());
-        assertTrue(initialDecisions.get(0).adjustedScore() > 0.4, "Adjusted score must clear SURFACE_THRESHOLD");
+        weight = AgentOrchestrator.nextWeight(weight, false);
+        weight = AgentOrchestrator.nextWeight(weight, false);
+        assertEquals(0.405, weight, 1e-9);
+        assertFalse(orchestrator.analyze(answers, mergeWeight(weight)).isEmpty(),
+                "Should still surface when 1.0 * 0.405 > 0.4");
 
-        orchestrator.recordFeedback(AgentActionType.SUGGEST_MERGE, false);
-        assertEquals(0.45, orchestrator.getConfidenceWeight(AgentActionType.SUGGEST_MERGE), 0.0001);
-
-        orchestrator.recordFeedback(AgentActionType.SUGGEST_MERGE, false);
-        assertEquals(0.405, orchestrator.getConfidenceWeight(AgentActionType.SUGGEST_MERGE), 0.0001);
-
-        List<AgentDecision> decisionsAfterTwoRejections = orchestrator.analyze(submissionAnswers);
-        assertFalse(decisionsAfterTwoRejections.isEmpty(), "Should still surface when weight (0.405) > 0.4");
-
-        orchestrator.recordFeedback(AgentActionType.SUGGEST_MERGE, false);
-        assertEquals(0.3645, orchestrator.getConfidenceWeight(AgentActionType.SUGGEST_MERGE), 0.0001);
-
-        List<AgentDecision> decisionsAfterThreeRejections = orchestrator.analyze(submissionAnswers);
-        assertTrue(
-                decisionsAfterThreeRejections.isEmpty(),
-                "Agent should suppress merge suggestion once adjusted score (0.3645 * sim) falls below 0.4 threshold"
-        );
+        weight = AgentOrchestrator.nextWeight(weight, false);
+        assertEquals(0.3645, weight, 1e-9);
+        assertTrue(orchestrator.analyze(answers, mergeWeight(weight)).isEmpty(),
+                "Suppressed once 1.0 * 0.3645 falls below the 0.4 surface threshold");
     }
 }

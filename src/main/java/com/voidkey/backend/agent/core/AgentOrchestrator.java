@@ -7,29 +7,37 @@ import com.voidkey.backend.agent.nlp.TfIdfVectorizer;
 
 import java.util.*;
 
+/**
+ * Stateless reasoning step of the agent: given one form's answers and that form's
+ * confidence weights, decide which suggestions to surface.
+ *
+ * It holds no mutable state, so one instance is safely shared by every request:
+ *  - a fresh TfIdfVectorizer is fitted per call on the form's own answers, so IDF
+ *    reflects that form's vocabulary and two concurrent analyses can't overwrite
+ *    each other's fitted state;
+ *  - confidence weights are passed in per form (persisted by AgentService), so one
+ *    owner's feedback never changes what another owner's form surfaces.
+ */
 public class AgentOrchestrator {
 
-    private final TfIdfVectorizer vectorizer;
-    private final CosineSimilarity similarity;
-    private final NaiveBayesClassifier classifier;
-
-    private final Map<AgentActionType, Double> confidenceWeights = new HashMap<>();
+    public static final double DEFAULT_WEIGHT = 0.5;
+    public static final double MIN_WEIGHT = 0.05;
+    public static final double MAX_WEIGHT = 0.95;
+    public static final double ACCEPT_MULTIPLIER = 1.1;
+    public static final double REJECT_MULTIPLIER = 0.9;
 
     private static final double SURFACE_THRESHOLD = 0.4;
     private static final double SIMILARITY_THRESHOLD = 0.8;
 
-    public AgentOrchestrator(TfIdfVectorizer vectorizer, CosineSimilarity similarity,
-                             NaiveBayesClassifier classifier) {
-        this.vectorizer = vectorizer;
+    private final CosineSimilarity similarity;
+    private final NaiveBayesClassifier classifier;
+
+    public AgentOrchestrator(CosineSimilarity similarity, NaiveBayesClassifier classifier) {
         this.similarity = similarity;
         this.classifier = classifier;
-
-        for (AgentActionType type : AgentActionType.values()) {
-            confidenceWeights.put(type, 0.5);
-        }
     }
 
-    public List<AgentDecision> analyze(List<String> answers) {
+    public List<AgentDecision> analyze(List<String> answers, Map<AgentActionType, Double> confidenceWeights) {
         if (answers == null || answers.isEmpty()) {
             return Collections.emptyList();
         }
@@ -38,12 +46,15 @@ public class AgentOrchestrator {
 
         int n = answers.size();
         if (n >= 2) {
+            TfIdfVectorizer vectorizer = new TfIdfVectorizer();
+            vectorizer.fit(answers);
+
             List<TextVector> vectors = new ArrayList<>(n);
             for (String ans : answers) {
                 vectors.add(vectorizer.transform(ans));
             }
 
-            double mergeWeight = confidenceWeights.getOrDefault(AgentActionType.SUGGEST_MERGE, 0.5);
+            double mergeWeight = weightFor(confidenceWeights, AgentActionType.SUGGEST_MERGE);
 
             for (int i = 0; i < n; i++) {
                 for (int j = i + 1; j < n; j++) {
@@ -56,7 +67,7 @@ public class AgentOrchestrator {
                                     AgentActionType.SUGGEST_MERGE,
                                     simScore,
                                     adjustedScore,
-                                    List.of(answers.get(i), answers.get(j))
+                                    orderedPair(answers.get(i), answers.get(j))
                             ));
                         }
                     }
@@ -64,7 +75,7 @@ public class AgentOrchestrator {
             }
         }
 
-        double spamWeight = confidenceWeights.getOrDefault(AgentActionType.FLAG_SPAM, 0.5);
+        double spamWeight = weightFor(confidenceWeights, AgentActionType.FLAG_SPAM);
 
         for (String answer : answers) {
             String predictedLabel = classifier.predict(answer);
@@ -86,24 +97,20 @@ public class AgentOrchestrator {
         return candidates;
     }
 
-    public void recordFeedback(AgentActionType actionType, boolean accepted) {
-        if (actionType == null) {
-            return;
-        }
-
-        double oldWeight = confidenceWeights.getOrDefault(actionType, 0.5);
-        double multiplier = accepted ? 1.1 : 0.9;
-        double unclampedWeight = oldWeight * multiplier;
-
-        double newWeight = Math.max(0.05, Math.min(0.95, unclampedWeight));
-
-        confidenceWeights.put(actionType, newWeight);
-    }
-    public void setConfidenceWeight(AgentActionType type, double weight) {
-        confidenceWeights.put(type, weight);
+    /** Pure function: the weight after one accept/reject, clamped to [MIN_WEIGHT, MAX_WEIGHT]. */
+    public static double nextWeight(double oldWeight, boolean accepted) {
+        double multiplier = accepted ? ACCEPT_MULTIPLIER : REJECT_MULTIPLIER;
+        return Math.max(MIN_WEIGHT, Math.min(MAX_WEIGHT, oldWeight * multiplier));
     }
 
-    public double getConfidenceWeight(AgentActionType type) {
-        return confidenceWeights.get(type);
+    private static double weightFor(Map<AgentActionType, Double> weights, AgentActionType type) {
+        if (weights == null) return DEFAULT_WEIGHT;
+        return weights.getOrDefault(type, DEFAULT_WEIGHT);
+    }
+
+    // The same pair must always produce the same targets list, whatever order the
+    // answers were loaded in, so a re-analysis can recognise a suggestion it already made.
+    private static List<String> orderedPair(String a, String b) {
+        return a.compareTo(b) <= 0 ? List.of(a, b) : List.of(b, a);
     }
 }

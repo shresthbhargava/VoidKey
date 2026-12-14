@@ -8,6 +8,7 @@ import com.voidkey.backend.user.User;
 import com.voidkey.backend.user.UserRepository;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -48,7 +49,14 @@ public class AuthController {
                 .role(Role.USER)
                 .build();
 
-        userRepository.save(user);
+        // existsByEmail above is only a fast path for the common case. Two concurrent
+        // signups can both pass it; the users.email UNIQUE constraint is what actually
+        // decides, so the loser's insert fails here and gets the same 409.
+        try {
+            userRepository.saveAndFlush(user);
+        } catch (DataIntegrityViolationException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).build();
+        }
 
         String token = jwtService.generateToken(user);
         return ResponseEntity.status(HttpStatus.CREATED)

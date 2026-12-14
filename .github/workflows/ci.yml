@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Only read access is needed to check out and test.
+permissions:
+  contents: read
+
+# A new push to the same branch/PR cancels the run it makes obsolete.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v5
+
+      # JDK 21: Mockito (via Spring Boot 3.2.5) can't instrument classes on newer JDKs.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      # Docker is preinstalled on ubuntu-latest, so the Testcontainers integration
+      # tests run here against real Postgres and Elasticsearch instead of being skipped.
+      - name: Run unit and integration tests
+        run: mvn -B -ntp test
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: surefire-reports
+          path: target/surefire-reports/
+          retention-days: 7

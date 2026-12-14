@@ -13,6 +13,10 @@ import com.voidkey.backend.form.FormNotFoundException;
 import com.voidkey.backend.form.FormAccessDeniedException;
 import com.voidkey.backend.form.QuestionNotFoundException;
 import com.voidkey.backend.form.InvalidReorderException;
+import com.voidkey.backend.form.InvalidSubmissionException;
+import com.voidkey.backend.form.FormNotAcceptingResponsesException;
+import com.voidkey.backend.agent.core.DecisionNotFoundException;
+import com.voidkey.backend.agent.core.DecisionAlreadyResolvedException;
 /**
  * Without this class, an unhandled BadCredentialsException (wrong password) or a
  * validation failure would either 500 or return Spring's default, fairly ugly error
@@ -52,5 +56,26 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(InvalidReorderException.class)
     public ResponseEntity<Map<String, String>> handleInvalidReorder(InvalidReorderException ex) {
         return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+    }
+
+    // Same shape as handleValidation: field (here, question id) -> message.
+    @ExceptionHandler(InvalidSubmissionException.class)
+    public ResponseEntity<Map<String, String>> handleInvalidSubmission(InvalidSubmissionException ex) {
+        return ResponseEntity.badRequest().body(ex.getErrors());
+    }
+
+    @ExceptionHandler(FormNotAcceptingResponsesException.class)
+    public ResponseEntity<Map<String, String>> handleFormNotAccepting(FormNotAcceptingResponsesException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", ex.getMessage()));
+    }
+
+    @ExceptionHandler(DecisionNotFoundException.class)
+    public ResponseEntity<Map<String, String>> handleDecisionNotFound(DecisionNotFoundException ex) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", ex.getMessage()));
+    }
+
+    @ExceptionHandler(DecisionAlreadyResolvedException.class)
+    public ResponseEntity<Map<String, String>> handleDecisionAlreadyResolved(DecisionAlreadyResolvedException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", ex.getMessage()));
     }
 }

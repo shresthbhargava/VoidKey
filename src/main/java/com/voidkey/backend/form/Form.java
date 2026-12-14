@@ -40,6 +40,15 @@ public class Form {
     @Column(nullable = false)
     private FormStatus status;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "anonymity_mode", nullable = false)
+    @Builder.Default
+    private FormAnonymityMode anonymityMode = FormAnonymityMode.NONE;
+
+    @Column(name = "min_responses_to_reveal", nullable = false)
+    @Builder.Default
+    private Integer minResponsesToReveal = 5;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -51,5 +60,7 @@ public class Form {
     void onCreate() {
         if (createdAt == null) createdAt = Instant.now();
         if (status == null) status = FormStatus.DRAFT;
+        if (anonymityMode == null) anonymityMode = FormAnonymityMode.NONE;
+        if (minResponsesToReveal == null) minResponsesToReveal = 5;
     }
 }

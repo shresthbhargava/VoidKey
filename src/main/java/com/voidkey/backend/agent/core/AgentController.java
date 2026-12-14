@@ -2,12 +2,13 @@ package com.voidkey.backend.agent.core;
 
 import com.voidkey.backend.form.FormService;
 import com.voidkey.backend.user.User;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
-import java.util.Map;
 
 @RestController
 @RequestMapping("/api/forms/{formId}/agent")
@@ -34,11 +35,15 @@ public class AgentController {
             @PathVariable Long formId,
             @PathVariable Long decisionId,
             @AuthenticationPrincipal User user,
-            @RequestBody Map<String, Boolean> body) {
+            @Valid @RequestBody FeedbackRequest body) {
 
         formService.getFormOwnedBy(formId, user);
-        boolean accepted = body.getOrDefault("accepted", false);
-        agentService.recordFeedback(decisionId, accepted);
+        // formId is passed down so the service only resolves a decision that belongs to
+        // this (owned) form: owning form A must not let you give feedback on form B's decisions.
+        agentService.recordFeedback(formId, decisionId, body.accepted());
         return ResponseEntity.noContent().build();
     }
+
+    // Boolean, not boolean, so a missing field is a 400 instead of silently meaning "rejected".
+    public record FeedbackRequest(@NotNull(message = "accepted is required") Boolean accepted) {}
 }
