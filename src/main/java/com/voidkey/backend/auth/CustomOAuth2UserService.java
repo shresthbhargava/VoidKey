@@ -7,6 +7,7 @@ import com.voidkey.backend.user.UserRepository;
 import org.springframework.security.oauth2.client.userinfo.DefaultOAuth2UserService;
 import org.springframework.security.oauth2.client.userinfo.OAuth2UserRequest;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
+import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.stereotype.Service;
 
@@ -31,7 +32,12 @@ public class CustomOAuth2UserService extends DefaultOAuth2UserService {
         String name = oauth2User.getAttribute("name");
 
         if (email == null) {
-            throw new OAuth2AuthenticationException("Google account has no email");
+            throw new OAuth2AuthenticationException(new OAuth2Error("no_email", "Your Google account has no email address.", null));
+        }
+        // Google login signs into any existing account with the same email, so only trust
+        // addresses Google itself has verified.
+        if (Boolean.FALSE.equals(oauth2User.getAttribute("email_verified"))) {
+            throw new OAuth2AuthenticationException(new OAuth2Error("email_not_verified", "Verify your email with Google first, then try again.", null));
         }
 
         userRepository.findByEmail(email).orElseGet(() -> {

@@ -2,6 +2,7 @@ package com.voidkey.backend.search;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -19,6 +20,8 @@ import org.springframework.transaction.event.TransactionalEventListener;
  * Closing that gap durably needs a transactional outbox table plus a retrying worker.
  */
 @Component
+// Only needed when search reads from Elasticsearch; the postgres engine queries answers directly.
+@ConditionalOnProperty(name = "voidkey.search.engine", havingValue = "elasticsearch", matchIfMissing = true)
 public class AnswerIndexer {
 
     private static final Logger log = LoggerFactory.getLogger(AnswerIndexer.class);

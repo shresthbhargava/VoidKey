@@ -93,7 +93,20 @@ public class AgentService {
             }
         }
 
-        return decisionRepository.findByFormIdAndStatusOrderByIdAsc(formId, AgentDecisionStatus.PENDING);
+        return pendingDecisions(formId);
+    }
+
+    /**
+     * The form's suggestions still waiting for review, without running a new check.
+     * Merge suggestions between short answers (saved before short answers were skipped)
+     * are left out, so an old "54" = "54" suggestion no longer shows.
+     */
+    @Transactional(readOnly = true)
+    public List<AgentDecisionEntity> pendingDecisions(Long formId) {
+        return decisionRepository.findByFormIdAndStatusOrderByIdAsc(formId, AgentDecisionStatus.PENDING).stream()
+                .filter(d -> d.getActionType() != AgentActionType.SUGGEST_MERGE
+                        || d.getTargets().stream().allMatch(AgentOrchestrator::longEnoughToCompare))
+                .collect(Collectors.toList());
     }
 
     /**

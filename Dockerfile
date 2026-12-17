@@ -18,4 +18,8 @@ FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
 COPY --from=build /app/target/*.jar app.jar
 EXPOSE 8080
+# Container-friendly JVM settings: size the heap from the container's memory limit, use the
+# low-overhead serial GC (one small instance, not a big server), and favour fast startup
+# over peak speed, since hosted instances start on demand.
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k"
 ENTRYPOINT ["java", "-Duser.timezone=Asia/Kolkata", "-jar", "app.jar"]

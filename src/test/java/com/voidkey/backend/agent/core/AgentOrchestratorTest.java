@@ -57,6 +57,20 @@ class AgentOrchestratorTest {
     }
 
     @Test
+    @DisplayName("Short answers like an age are never suggested as duplicates")
+    void shortAnswersAreNotComparedForDuplicates() {
+        List<String> answers = List.of("54", "54", "Atorvastatin 20 mg", "Atorvastatin 20 mg");
+
+        List<AgentDecision> merges = orchestrator.analyze(answers, mergeWeight(0.9)).stream()
+                .filter(d -> d.actionType() == AgentActionType.SUGGEST_MERGE)
+                .toList();
+
+        assertTrue(merges.isEmpty(), merges.toString());
+        assertFalse(AgentOrchestrator.longEnoughToCompare("Atorvastatin 20 mg"));
+        assertTrue(AgentOrchestrator.longEnoughToCompare("Need dark mode docs"));
+    }
+
+    @Test
     @DisplayName("Weight update is multiplicative and clamped")
     void nextWeightIsClamped() {
         assertEquals(0.45, AgentOrchestrator.nextWeight(0.5, false), 1e-9);

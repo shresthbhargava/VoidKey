@@ -91,6 +91,33 @@ class AgentIntegrationTest extends MockedSearchIntegrationTest {
         assertThat(merges.get(0).get("rawScore").asDouble()).isCloseTo(1.0, within(1e-9));
     }
 
+    @Test
+    @DisplayName("GET decisions lists saved pending suggestions without re-running the check")
+    void pendingDecisionsAreListed() {
+        submit(formA, qA, DUP);
+        submit(formA, qA, DUP);
+        long id = merges(analyze(formA)).get(0).get("id").asLong();
+
+        var r = api.get("/api/forms/" + formA + "/agent/decisions", owner);
+        ApiClient.expect(200, r);
+        List<JsonNode> listed = StreamSupport.stream(r.body().spliterator(), false).toList();
+        assertThat(merges(listed)).hasSize(1);
+        assertThat(merges(listed).get(0).get("id").asLong()).isEqualTo(id);
+
+        ApiClient.expect(204, feedback(formA, id, true));
+        var after = api.get("/api/forms/" + formA + "/agent/decisions", owner);
+        ApiClient.expect(200, after);
+        assertThat(merges(StreamSupport.stream(after.body().spliterator(), false).toList())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("GET decisions is owner-only")
+    void pendingDecisionsAreOwnerOnly() {
+        String stranger = api.signupFreshUser();
+        var r = api.get("/api/forms/" + formA + "/agent/decisions", stranger);
+        assertThat(r.status()).isIn(403, 404);
+    }
+
     // ---- #5 ----------------------------------------------------------------
 
     @Test
@@ -186,8 +213,8 @@ class AgentIntegrationTest extends MockedSearchIntegrationTest {
     @DisplayName("#4 Concurrent feedback on one form loses no updates (atomic upsert, not read-modify-write)")
     void concurrentFeedbackLosesNoUpdates() throws Exception {
         List<String> texts = List.of(
-                "canteen food cold", "parking lot flooded", "wifi library slow",
-                "lecture recordings late", "hostel heater broken");
+                "canteen food is cold", "parking lot is flooded", "wifi in library slow",
+                "lecture recordings come late", "hostel heater is broken");
         for (String t : texts) {
             submit(formA, qA, t);
             submit(formA, qA, t);

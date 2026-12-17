@@ -4,7 +4,7 @@ import com.voidkey.backend.form.dto.FormResponse;
 import com.voidkey.backend.form.dto.FormSubmissionResponse;
 import com.voidkey.backend.form.dto.SubmitFormRequest;
 import com.voidkey.backend.search.AnswerDocument;
-import com.voidkey.backend.search.AnswerSearchRepository;
+import com.voidkey.backend.search.AnswerSearch;
 import com.voidkey.backend.user.User;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
@@ -22,16 +22,16 @@ public class FormSubmissionController {
 
     private final FormService formService;
     private final FormSubmissionService formSubmissionService;
-    private final AnswerSearchRepository answerSearchRepository;
+    private final AnswerSearch answerSearch;
     private final SubmittedResponseRepository responseRepository;
 
     public FormSubmissionController(FormService formService,
                                     FormSubmissionService formSubmissionService,
-                                    AnswerSearchRepository answerSearchRepository,
+                                    AnswerSearch answerSearch,
                                     SubmittedResponseRepository responseRepository) {
         this.formService = formService;
         this.formSubmissionService = formSubmissionService;
-        this.answerSearchRepository = answerSearchRepository;
+        this.answerSearch = answerSearch;
         this.responseRepository = responseRepository;
     }
 
@@ -102,6 +102,6 @@ public class FormSubmissionController {
             @AuthenticationPrincipal User currentUser) {
 
         formService.getFormOwnedBy(formId, currentUser);
-        return answerSearchRepository.findByFormIdAndValueContaining(formId, query);
+        return answerSearch.search(formId, query);
     }
 }

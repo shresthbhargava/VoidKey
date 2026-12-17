@@ -6,6 +6,8 @@ import com.voidkey.backend.agent.nlp.TextVector;
 import com.voidkey.backend.agent.nlp.TfIdfVectorizer;
 
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Stateless reasoning step of the agent: given one form's answers and that form's
@@ -28,6 +30,14 @@ public class AgentOrchestrator {
 
     private static final double SURFACE_THRESHOLD = 0.4;
     private static final double SIMILARITY_THRESHOLD = 0.8;
+
+    /**
+     * Answers shorter than this are never compared for duplicates. Short answers such as
+     * an age ("54"), a yes/no or a drug name repeat naturally across different people, so
+     * two of them matching says nothing about the reports being duplicates.
+     */
+    public static final int MIN_WORDS_FOR_DUPLICATE_CHECK = 4;
+    private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}]+");
 
     private final CosineSimilarity similarity;
     private final NaiveBayesClassifier classifier;
@@ -57,7 +67,9 @@ public class AgentOrchestrator {
             double mergeWeight = weightFor(confidenceWeights, AgentActionType.SUGGEST_MERGE);
 
             for (int i = 0; i < n; i++) {
+                if (!longEnoughToCompare(answers.get(i))) continue;
                 for (int j = i + 1; j < n; j++) {
+                    if (!longEnoughToCompare(answers.get(j))) continue;
                     double simScore = similarity.compute(vectors.get(i), vectors.get(j));
 
                     if (simScore > SIMILARITY_THRESHOLD) {
@@ -101,6 +113,17 @@ public class AgentOrchestrator {
     public static double nextWeight(double oldWeight, boolean accepted) {
         double multiplier = accepted ? ACCEPT_MULTIPLIER : REJECT_MULTIPLIER;
         return Math.max(MIN_WEIGHT, Math.min(MAX_WEIGHT, oldWeight * multiplier));
+    }
+
+    /** True when the answer has enough words for a duplicate match to mean something. */
+    public static boolean longEnoughToCompare(String answer) {
+        if (answer == null) return false;
+        Matcher m = WORD.matcher(answer);
+        int words = 0;
+        while (m.find()) {
+            if (++words >= MIN_WORDS_FOR_DUPLICATE_CHECK) return true;
+        }
+        return false;
     }
 
     private static double weightFor(Map<AgentActionType, Double> weights, AgentActionType type) {

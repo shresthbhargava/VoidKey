@@ -11,7 +11,9 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/forms")
@@ -19,6 +21,7 @@ import java.util.List;
 public class FormController {
 
     private final FormService formService;
+    private final SubmittedResponseRepository responseRepository;
 
     @PatchMapping("/{id}/publish")
     public ResponseEntity<FormSummaryResponse> publish(@AuthenticationPrincipal User user, @PathVariable Long id) {
@@ -36,8 +39,16 @@ public class FormController {
 
     @GetMapping
     public List<FormSummaryResponse> listMine(@AuthenticationPrincipal User user) {
-        return formService.getFormsForOwner(user).stream()
-                .map(FormSummaryResponse::from)
+        List<Form> forms = formService.getFormsForOwner(user);
+        if (forms.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, Long> counts = new HashMap<>();
+        for (Object[] row : responseRepository.countByFormIds(forms.stream().map(Form::getId).toList())) {
+            counts.put((Long) row[0], (Long) row[1]);
+        }
+        return forms.stream()
+                .map(form -> FormSummaryResponse.from(form, counts.getOrDefault(form.getId(), 0L)))
                 .toList();
     }
 

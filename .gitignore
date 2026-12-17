@@ -8,3 +8,5 @@ target/
 uploads/
 *.log
 build-output.txt
+.vercel
+.env*

@@ -1,11 +1,13 @@
 package com.voidkey.backend.config;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -16,20 +18,23 @@ import java.util.List;
  * something Postman/curl will ever show you, which is why "it works in Postman but
  * not the browser" is almost always a missing-CORS-config problem.
  *
- * TODO: once you know your deployed frontend's real domain, replace the localhost
- * entries below with it. Never use allowedOrigins("*") together with allowCredentials(true)
- * — browsers reject that combination anyway, and it would defeat the purpose of CORS.
+ * Allowed origins come from voidkey.cors.allowed-origins (comma-separated; env
+ * CORS_ALLOWED_ORIGINS), e.g. "https://voidkey.vercel.app" when hosted. Never use "*"
+ * together with allowCredentials(true): browsers reject that combination anyway, and it
+ * would defeat the purpose of CORS.
  */
 @Configuration
 public class CorsConfig {
 
     @Bean
-    public CorsConfigurationSource corsConfigurationSource() {
+    public CorsConfigurationSource corsConfigurationSource(
+            @Value("${voidkey.cors.allowed-origins}") String allowedOrigins) {
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOrigins(List.of(
-                "http://localhost:3000",
-                "http://localhost:5173"
-        ));
+        List<String> origins = Arrays.stream(allowedOrigins.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
+        config.setAllowedOrigins(origins);
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("Authorization", "Content-Type"));
         config.setAllowCredentials(true);

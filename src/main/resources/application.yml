@@ -1,11 +1,16 @@
 server:
-  port: 8080
+  # Hosts such as Vercel tell the app which port to use through PORT.
+  port: ${PORT:8080}
 
 spring:
   elasticsearch:
     uris: ${ELASTICSEARCH_URL:http://localhost:9200}
   application:
     name: voidkey-backend
+  # Local secrets (Google keys, JWT secret) live in VoidKey-backend/.env, which git ignores.
+  # Real environment variables still win over this file.
+  config:
+    import: optional:file:.env[.properties]
 
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5433/voidkey}
@@ -39,8 +44,10 @@ spring:
       client:
         registration:
           google:
-            client-id: ${GOOGLE_CLIENT_ID:}
-            client-secret: ${GOOGLE_CLIENT_SECRET:}
+            # "not-configured" lets the backend start before Google keys are added;
+            # the Google button then shows Google's own error until real keys are set.
+            client-id: ${GOOGLE_CLIENT_ID:not-configured}
+            client-secret: ${GOOGLE_CLIENT_SECRET:not-configured}
             scope:
               - email
               - profile
@@ -54,6 +61,12 @@ voidkey:
     upload-dir: ${UPLOAD_DIR:./uploads}
     max-file-size-mb: 10
   frontend-url: ${FRONTEND_URL:http://localhost:5173}
+  cors:
+    # Comma-separated list of sites allowed to call this API from a browser.
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}
+  search:
+    # elasticsearch (local default) or postgres (hosting without an Elasticsearch cluster).
+    engine: ${SEARCH_ENGINE:elasticsearch}
 
 springdoc:
   swagger-ui:

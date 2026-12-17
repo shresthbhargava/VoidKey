@@ -1,0 +1,45 @@
+# Settings for hosted deployments (Vercel). Turn on with SPRING_PROFILES_ACTIVE=hosted.
+
+server:
+  # Trust the host's proxy headers so links (like Google's redirect URI) use https and
+  # the public domain instead of the container's internal address.
+  forward-headers-strategy: framework
+
+spring:
+  # No Elasticsearch cluster when hosted: search runs on Postgres instead.
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.elasticsearch.ElasticsearchClientAutoConfiguration
+      - org.springframework.boot.autoconfigure.elasticsearch.ElasticsearchRestClientAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.elasticsearch.ElasticsearchDataAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.elasticsearch.ElasticsearchRepositoriesAutoConfiguration
+  data:
+    elasticsearch:
+      repositories:
+        enabled: false
+
+  datasource:
+    # Neon (added through the Vercel Marketplace) provides PGHOST, PGUSER, PGPASSWORD and PGDATABASE.
+    # The direct (unpooled) host is used because Flyway needs a normal session for its lock.
+    # DB_URL / DB_USER / DB_PASSWORD override these for any other Postgres.
+    url: ${DB_URL:jdbc:postgresql://${PGHOST_UNPOOLED:${PGHOST}}/${PGDATABASE}?sslmode=require}
+    username: ${DB_USER:${PGUSER}}
+    password: ${DB_PASSWORD:${PGPASSWORD}}
+    hikari:
+      # Few connections per instance: instances come and go, and Neon's free plan limits connections.
+      maximum-pool-size: 3
+      minimum-idle: 0
+
+voidkey:
+  jwt:
+    # No fallback when hosted: the app refuses to start without a real secret.
+    secret: ${JWT_SECRET}
+  search:
+    engine: postgres
+
+# The API docs page isn't needed on the public deployment and adds to startup time.
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false

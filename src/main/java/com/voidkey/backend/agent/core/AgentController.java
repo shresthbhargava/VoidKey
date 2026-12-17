@@ -30,6 +30,14 @@ public class AgentController {
         return agentService.analyzeForm(formId);
     }
 
+    // Owner-only: the suggestions still waiting for review, so the review tab can show
+    // them as soon as it opens instead of only after a new check.
+    @GetMapping("/decisions")
+    public List<AgentDecisionEntity> pending(@PathVariable Long formId, @AuthenticationPrincipal User user) {
+        formService.getFormOwnedBy(formId, user);
+        return agentService.pendingDecisions(formId);
+    }
+
     @PatchMapping("/decisions/{decisionId}/feedback")
     public ResponseEntity<Void> feedback(
             @PathVariable Long formId,
