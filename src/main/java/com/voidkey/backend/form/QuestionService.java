@@ -18,8 +18,13 @@ public class QuestionService {
         this.questionRepository = questionRepository;
     }
 
-    public Question addQuestion(Long formId, User owner, QuestionType type, String label, boolean required) {
+    public Question addQuestion(Long formId, User owner, QuestionType type, String label, boolean required,
+                                List<String> options) {
         Form form = formService.getFormOwnedBy(formId, owner);
+        // Checked before anything is saved, so a choice question never exists without options.
+        String config = QuestionOptions.isChoice(type)
+                ? QuestionOptions.toConfigJson(QuestionOptions.clean(options))
+                : null;
         int nextOrderIndex = (int) questionRepository.countByFormId(formId);
 
         Question question = new Question();
@@ -28,11 +33,13 @@ public class QuestionService {
         question.setLabel(label);
         question.setRequired(required);
         question.setOrderIndex(nextOrderIndex);
+        question.setConfigJson(config);
 
         return questionRepository.save(question);
     }
 
-    public Question updateQuestion(Long formId, Long questionId, User owner, String label, boolean required) {
+    public Question updateQuestion(Long formId, Long questionId, User owner, String label, boolean required,
+                                   List<String> options) {
         formService.getFormOwnedBy(formId, owner); // enforces ownership; throws if not owner
 
         Question question = questionRepository.findById(questionId)
@@ -45,6 +52,9 @@ public class QuestionService {
             throw new QuestionNotFoundException(questionId);
         }
 
+        if (options != null && QuestionOptions.isChoice(question.getType())) {
+            question.setConfigJson(QuestionOptions.toConfigJson(QuestionOptions.clean(options)));
+        }
         question.setLabel(label);
         question.setRequired(required);
         return questionRepository.save(question);

@@ -40,6 +40,8 @@ public class FormSubmissionService {
      *  - every key must be a question of THIS form (ids are global sequences, so a
      *    question id from another form would otherwise be accepted);
      *  - answers are length-capped;
+     *  - a choice question's answer must be one of its options (checkboxes: one or more,
+     *    one per line), so a crafted request can't store an option that doesn't exist;
      *  - every visible required question must be answered. A required question hidden
      *    by conditional logic is not required, since the respondent never saw it.
      * Blank answers count as unanswered.
@@ -66,6 +68,15 @@ public class FormSubmissionService {
             } else if (value != null && value.length() > MAX_ANSWER_LENGTH) {
                 errors.put(questionId.toString(), "Answer exceeds " + MAX_ANSWER_LENGTH + " characters");
             } else if (value != null && !value.isBlank()) {
+                Question question = questionsById.get(questionId);
+                if (QuestionOptions.isChoice(question.getType())) {
+                    String normalized = QuestionOptions.normalizeAnswer(question, value);
+                    if (normalized == null) {
+                        errors.put(questionId.toString(), "Pick one of the listed options");
+                        continue;
+                    }
+                    value = normalized;
+                }
                 answers.put(questionId, value);
             }
         }

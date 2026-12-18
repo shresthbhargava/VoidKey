@@ -6,6 +6,7 @@ import com.voidkey.backend.agent.classifier.NaiveBayesClassifier;
 import com.voidkey.backend.agent.classifier.TrainingExample;
 import com.voidkey.backend.agent.nlp.CosineSimilarity;
 import com.voidkey.backend.form.Answer;
+import com.voidkey.backend.form.QuestionOptions;
 import com.voidkey.backend.form.SubmittedResponse;
 import com.voidkey.backend.form.SubmittedResponseRepository;
 import org.springframework.stereotype.Service;
@@ -67,6 +68,9 @@ public class AgentService {
         List<String> answers = responses.stream()
                 .filter(r -> r.getAnswers() != null)
                 .flatMap(r -> r.getAnswers().stream())
+                // Picked options (multiple choice, checkboxes, dropdown) are not free text:
+                // two people ticking the same boxes is expected, not a duplicate report.
+                .filter(a -> !QuestionOptions.isChoice(a.getQuestion().getType()))
                 .map(Answer::getValue)
                 .filter(Objects::nonNull)
                 .filter(a -> !a.isBlank())

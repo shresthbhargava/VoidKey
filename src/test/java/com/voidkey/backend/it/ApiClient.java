@@ -37,6 +37,10 @@ public class ApiClient {
         return send(builder(path, token).POST(json(body)));
     }
 
+    public Response put(String path, String token, Object body) {
+        return send(builder(path, token).PUT(json(body)));
+    }
+
     public Response patch(String path, String token, Object body) {
         return send(builder(path, token).method("PATCH", json(body)));
     }

@@ -36,7 +36,10 @@ public class LogicEvaluator {
         if (submittedAnswer == null) return false;
 
         return switch (rule.operator()) {
-            case EQUALS -> Objects.equals(submittedAnswer, rule.expectedValue());
+            // A checkbox answer holds one chosen option per line: "is X" means X was ticked.
+            case EQUALS -> Objects.equals(submittedAnswer, rule.expectedValue())
+                    || (rule.expectedValue() != null && submittedAnswer.contains("\n")
+                        && submittedAnswer.lines().anyMatch(rule.expectedValue()::equals));
             case CONTAINS -> rule.expectedValue() != null && submittedAnswer.contains(rule.expectedValue());
             case GREATER_THAN -> compareNumeric(submittedAnswer, rule.expectedValue(), (a, e) -> a > e);
             case LESS_THAN -> compareNumeric(submittedAnswer, rule.expectedValue(), (a, e) -> a < e);

@@ -13,6 +13,7 @@ import java.util.Map;
 import com.voidkey.backend.form.FormNotFoundException;
 import com.voidkey.backend.form.FormAccessDeniedException;
 import com.voidkey.backend.form.QuestionNotFoundException;
+import com.voidkey.backend.form.InvalidQuestionException;
 import com.voidkey.backend.form.InvalidReorderException;
 import com.voidkey.backend.form.InvalidSubmissionException;
 import com.voidkey.backend.form.FormNotAcceptingResponsesException;
@@ -59,6 +60,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(QuestionNotFoundException.class)
     public ResponseEntity<Map<String, String>> handleQuestionNotFound(QuestionNotFoundException ex) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", ex.getMessage()));
+    }
+
+    @ExceptionHandler(InvalidQuestionException.class)
+    public ResponseEntity<Map<String, String>> handleInvalidQuestion(InvalidQuestionException ex) {
+        return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
     }
 
     @ExceptionHandler(InvalidReorderException.class)

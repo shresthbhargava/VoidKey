@@ -36,15 +36,19 @@ public class QuestionController {
         Question updated = formService.setQuestionLogic(formId, questionId, currentUser, logicNode);
         return ResponseEntity.ok(QuestionResponse.from(updated));
     }
+    /** options: required for multiple choice, checkboxes and dropdown; ignored otherwise. */
     public record CreateQuestionRequest(
             @NotNull(message = "Type is required") QuestionType type,
             @NotBlank(message = "Label cannot be blank") String label,
-            boolean required
+            boolean required,
+            List<String> options
     ) {}
 
+    /** options: for choice questions, null keeps the current options. */
     public record UpdateQuestionRequest(
             @NotBlank(message = "Label cannot be blank") String label,
-            boolean required
+            boolean required,
+            List<String> options
     ) {}
 
     public record ReorderQuestionsRequest(
@@ -58,7 +62,7 @@ public class QuestionController {
             @Valid @RequestBody CreateQuestionRequest request) {
 
         Question question = questionService.addQuestion(
-                formId, currentUser, request.type(), request.label(), request.required()
+                formId, currentUser, request.type(), request.label(), request.required(), request.options()
         );
         return ResponseEntity.status(HttpStatus.CREATED).body(QuestionResponse.from(question));
     }
@@ -71,7 +75,7 @@ public class QuestionController {
             @Valid @RequestBody UpdateQuestionRequest request) {
 
         Question updated = questionService.updateQuestion(
-                formId, questionId, currentUser, request.label(), request.required()
+                formId, questionId, currentUser, request.label(), request.required(), request.options()
         );
         return ResponseEntity.ok(QuestionResponse.from(updated));
     }
