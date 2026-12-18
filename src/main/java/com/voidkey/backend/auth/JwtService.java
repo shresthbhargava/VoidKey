@@ -1,5 +1,6 @@
 package com.voidkey.backend.auth;
 
+import com.voidkey.backend.user.Emails;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;
@@ -59,7 +60,11 @@ public class JwtService {
 
     public boolean isTokenValid(String token, UserDetails userDetails) {
         String email = extractEmail(token);
-        return email.equals(userDetails.getUsername()) && !isTokenExpired(token);
+        // The normalized form also counts: a token issued before V9 lowercased the
+        // account's email names the same account in its old spelling.
+        boolean sameAccount = email.equals(userDetails.getUsername())
+                || Emails.normalize(email).equals(userDetails.getUsername());
+        return sameAccount && !isTokenExpired(token);
     }
 
     private boolean isTokenExpired(String token) {

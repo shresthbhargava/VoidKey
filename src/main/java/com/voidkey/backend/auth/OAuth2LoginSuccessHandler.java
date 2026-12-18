@@ -1,5 +1,6 @@
 package com.voidkey.backend.auth;
 
+import com.voidkey.backend.user.Emails;
 import com.voidkey.backend.user.User;
 import com.voidkey.backend.user.UserRepository;
 import jakarta.servlet.http.HttpServletRequest;
@@ -31,7 +32,7 @@ public class OAuth2LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHan
     public void onAuthenticationSuccess(HttpServletRequest request, HttpServletResponse response,
                                         Authentication authentication) throws IOException {
         OAuth2User oauth2User = (OAuth2User) authentication.getPrincipal();
-        String email = oauth2User.getAttribute("email");
+        String email = Emails.normalize(oauth2User.getAttribute("email"));
 
         // CustomOAuth2UserService already guaranteed this row exists — if it's
         // somehow missing here, that's a real bug worth failing loudly on rather

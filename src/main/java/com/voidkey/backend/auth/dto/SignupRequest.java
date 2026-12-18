@@ -1,5 +1,6 @@
 package com.voidkey.backend.auth.dto;
 
+import com.voidkey.backend.user.Emails;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -23,4 +24,12 @@ public record SignupRequest(
         @NotBlank(message = "Password is required")
         @Size(min = 8, message = "Password must be at least 8 characters")
         String password
-) {}
+) {
+    /** BCrypt only reads the first 72 bytes of a password; anything past that would be ignored. */
+    public static final int MAX_PASSWORD_BYTES = 72;
+
+    public SignupRequest {
+        // Normalized here, before validation runs, so " Asha@X.com " is checked and stored as "asha@x.com".
+        email = Emails.normalize(email);
+    }
+}

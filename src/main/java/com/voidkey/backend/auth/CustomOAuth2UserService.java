@@ -1,5 +1,6 @@
 package com.voidkey.backend.auth;
 
+import com.voidkey.backend.user.Emails;
 import com.voidkey.backend.user.AuthProvider;
 import com.voidkey.backend.user.Role;
 import com.voidkey.backend.user.User;
@@ -28,7 +29,7 @@ public class CustomOAuth2UserService extends DefaultOAuth2UserService {
         // OAuth2 protocol handling itself.
         OAuth2User oauth2User = super.loadUser(userRequest);
 
-        String email = oauth2User.getAttribute("email");
+        String email = Emails.normalize(oauth2User.getAttribute("email"));
         String name = oauth2User.getAttribute("name");
 
         if (email == null) {
