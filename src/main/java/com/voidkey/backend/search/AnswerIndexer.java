@@ -47,4 +47,15 @@ public class AnswerIndexer {
                     event.documents().size(), event.formId(), e);
         }
     }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void onFormDeleted(FormDeletedEvent event) {
+        try {
+            answerSearchRepository.deleteByFormId(event.formId());
+        } catch (RuntimeException e) {
+            // The form is already gone from Postgres. Leftover documents can't be reached:
+            // search goes through the form, which now returns 404, and form ids are never reused.
+            log.warn("Could not remove search documents of deleted form {}", event.formId(), e);
+        }
+    }
 }

@@ -37,6 +37,10 @@ public class ApiClient {
         return send(builder(path, token).POST(json(body)));
     }
 
+    public Response delete(String path, String token) {
+        return send(builder(path, token).DELETE());
+    }
+
     public Response put(String path, String token, Object body) {
         return send(builder(path, token).PUT(json(body)));
     }

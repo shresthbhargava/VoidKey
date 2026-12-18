@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.within;
 /** Findings #1 end-to-end, #4 (per-form weights, feedback ownership) and #5 (duplicate decisions). */
 class AgentIntegrationTest extends MockedSearchIntegrationTest {
 
-    private static final String DUP = "The canteen food quality is very poor";
+    static final String DUP = "The canteen food quality is very poor";
 
     @Autowired JdbcTemplate jdbc;
 

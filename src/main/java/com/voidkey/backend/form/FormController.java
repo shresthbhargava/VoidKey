@@ -52,6 +52,12 @@ public class FormController {
                 .toList();
     }
 
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> delete(@AuthenticationPrincipal User user, @PathVariable Long id) {
+        formService.deleteForm(id, user);
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping("/{id}")
     public FormResponse getOne(@AuthenticationPrincipal User user, @PathVariable Long id) {
         Form form = formService.getFormWithQuestions(id, user);

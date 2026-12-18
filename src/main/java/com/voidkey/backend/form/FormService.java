@@ -1,5 +1,7 @@
 package com.voidkey.backend.form;
 
+import com.voidkey.backend.search.FormDeletedEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import com.voidkey.backend.user.User;
 import org.springframework.stereotype.Service;
 
@@ -13,10 +15,25 @@ public class FormService {
 
     private final FormRepository formRepository;
     private final QuestionRepository questionRepository;
+    private final ApplicationEventPublisher eventPublisher;
 
-    public FormService(FormRepository formRepository, QuestionRepository questionRepository) {
+    public FormService(FormRepository formRepository, QuestionRepository questionRepository,
+                       ApplicationEventPublisher eventPublisher) {
         this.formRepository = formRepository;
         this.questionRepository = questionRepository;
+        this.eventPublisher = eventPublisher;
+    }
+
+    /**
+     * Permanently deletes a form and everything collected with it (questions, responses,
+     * answers, duplicate/spam flags). Owner only. Search documents are removed after the
+     * commit, so a search outage can't block or undo the delete.
+     */
+    @Transactional
+    public void deleteForm(Long formId, User owner) {
+        getFormOwnedBy(formId, owner);
+        formRepository.deleteFormById(formId);
+        eventPublisher.publishEvent(new FormDeletedEvent(formId));
     }
 
     public Form getFormWithQuestionsPublic(Long formId) {
